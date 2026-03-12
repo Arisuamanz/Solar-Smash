@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-select=none">
+    <title>Solar Smash 2D Web</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #050510;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none; /* Mengelakkan scroll pada mobile */
+        }
+        #gameCanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        #ui-container {
+            position: absolute;
+            top: 50%;
+            right: 15px;
+            transform: translateY(-50%);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            z-index: 10;
+        }
+        #planet-controls {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            z-index: 10;
+        }
+        .tool-btn {
+            background: rgba(30, 30, 40, 0.7);
+            border: 2px solid rgba(255, 255, 255, 0.2);
+            border-radius: 12px;
+            width: 55px;
+            height: 55px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 24px;
+            cursor: pointer;
+            transition: all 0.2s;
+            backdrop-filter: blur(5px);
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .tool-btn:hover {
+            background: rgba(50, 50, 70, 0.8);
+            transform: scale(1.05);
+        }
+        .tool-btn.active {
+            border-color: #ff6b6b;
+            background: rgba(80, 20, 20, 0.8);
+            box-shadow: 0 0 15px rgba(255, 107, 107, 0.5);
+        }
+        .tool-btn.reset {
+            margin-top: 15px;
+            border-color: #4ecdc4;
+        }
+        .text-btn {
+            background: rgba(30, 30, 40, 0.7);
+            border: 2px solid rgba(255, 255, 255, 0.2);
+            border-radius: 8px;
+            padding: 10px 15px;
+            font-size: 16px;
+            font-weight: bold;
+            color: white;
+            cursor: pointer;
+            backdrop-filter: blur(5px);
+            transition: all 0.2s;
+            text-align: center;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .text-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+        #instructions {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            right: 20px;
+            font-size: 14px;
+            color: rgba(255,255,255,0.6);
+            pointer-events: none;
+            text-align: center;
+        }
+        
+        /* Pelarasan Responsif Mobile Menegak */
+        @media (max-width: 600px) {
+            #ui-container {
+                right: 10px;
+                gap: 8px;
+            }
+            .tool-btn {
+                width: 48px;
+                height: 48px;
+                font-size: 22px;
+                border-radius: 10px;
+            }
+            #planet-controls {
+                left: 10px;
+                top: 15px;
+                right: 70px; /* Ruang untuk UI di sebelah kanan */
+            }
+            .text-btn { 
+                font-size: 14px; 
+                padding: 8px 12px; 
+            }
+            #instructions {
+                font-size: 12px;
+                bottom: 15px;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="planet-controls">
+        <button class="text-btn" id="btn-switch-planet">🌍 Switch Planet: Earth</button>
+    </div>
+
+    <div id="instructions">Select a weapon on the right and tap the planet to destroy it!</div>
+
+    <div id="ui-container">
+        <div class="tool-btn active" data-tool="meteor" title="Meteor">☄️</div>
+        <div class="tool-btn" data-tool="laser" title="Laser">⚡</div>
+        <div class="tool-btn" data-tool="missile" title="Missile">🚀</div>
+        <div class="tool-btn" data-tool="blackhole" title="Black Hole">🌌</div>
+        <!-- Senjata Baru -->
+        <div class="tool-btn" data-tool="nuke" title="Nuke">☢️</div>
+        <div class="tool-btn" data-tool="moon" title="Moon Drop">🌑</div>
+        
+        <div class="tool-btn reset" data-tool="reset" title="Reset Planet">🔄</div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Status Permainan
+        let width, height, cx, cy;
+        let activeTool = 'meteor';
+        let isPointerDown = false;
+        let pointerX = 0;
+        let pointerY = 0;
+        let currentPlanetType = 'earth'; // 'earth' atau 'lava'
+        
+        // Pembolehubah Delta Time
+        let lastTime = 0;
+        
+        // Kesan Visual
+        let screenShake = 0;
+        let flashAlpha = 0;
+
+        // Entiti
+        let particles = [];
+        let projectiles = [];
+        let stars = [];
+        let blackHoles = [];
+
+        // Tetapan render planet (Canvas tersembunyi untuk topeng kemusnahan)
+        const planetSize = 800; // Resolusi dalaman planet
+        const pCanvas = document.createElement('canvas');
+        pCanvas.width = planetSize;
+        pCanvas.height = planetSize;
+        const pCtx = pCanvas.getContext('2d', { willReadFrequently: true });
+        const pCenter = planetSize / 2;
+        let pRadius = 180;
+
+        // Pelarasan saiz skrin
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+            cx = width / 2;
+            cy = height / 2;
+            
+            pRadius = Math.min(width, height) * 0.35; // Sedikit besar untuk skrin menegak
+            if (pRadius > 250) pRadius = 250;
+            if (pRadius < 120) pRadius = 120;
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+        // Inisialisasi Bintang Latar Belakang
+        for (let i = 0; i < 200; i++) {
+            stars.push({
+                x: Math.random() * 2000 - 1000,
+                y: Math.random() * 2000 - 1000,
+                size: Math.random() * 2,
+                alpha: Math.random()
+            });
+        }
+
+        // Penjanaan Planet Prosedural
+        function generatePlanet() {
+            pCtx.clearRect(0, 0, planetSize, planetSize);
+            pCtx.globalCompositeOperation = 'source-over';
+
+            if (currentPlanetType === 'lava') {
+                // PLANET LAVA (Batu & Magma)
+                const atmGradient = pCtx.createRadialGradient(pCenter, pCenter, pRadius * 0.8, pCenter, pCenter, pRadius);
+                atmGradient.addColorStop(0, '#2c3e50');
+                atmGradient.addColorStop(1, '#34495e');
+                pCtx.fillStyle = atmGradient;
+                pCtx.beginPath();
+                pCtx.arc(pCenter, pCenter, pRadius, 0, Math.PI * 2);
+                pCtx.fill();
+
+                pCtx.fillStyle = '#1a252c';
+                for (let i = 0; i < 40; i++) {
+                    let x = pCenter + (Math.random() - 0.5) * pRadius * 1.5;
+                    let y = pCenter + (Math.random() - 0.5) * pRadius * 1.5;
+                    let r = Math.random() * 40 + 10;
+                    if (Math.hypot(x - pCenter, y - pCenter) < pRadius) {
+                        pCtx.beginPath(); pCtx.arc(x, y, r, 0, Math.PI * 2); pCtx.fill();
+                    }
+                }
+            } else if (currentPlanetType === 'earth') {
+                // PLANET BUMI (Lautan, Daratan, Awan)
+                // Lautan
+                pCtx.fillStyle = '#1e90ff';
+                pCtx.beginPath();
+                pCtx.arc(pCenter, pCenter, pRadius, 0, Math.PI * 2);
+                pCtx.fill();
+
+                // Daratan (Benua)
+                pCtx.fillStyle = '#228b22'; // Hijau hutan
+                for (let i = 0; i < 45; i++) {
+                    let x = pCenter + (Math.random() - 0.5) * pRadius * 1.5;
+                    let y = pCenter + (Math.random() - 0.5) * pRadius * 1.5;
+                    let r = Math.random() * 35 + 5;
+                    if (Math.hypot(x - pCenter, y - pCenter) < pRadius - 2) {
+                        pCtx.beginPath(); pCtx.arc(x, y, r, 0, Math.PI * 2); pCtx.fill();
+                    }
+                }
+                
+                // Daratan (Gurun/Kering)
+                pCtx.fillStyle = '#daa520'; 
+                for (let i = 0; i < 15; i++) {
+                    let x = pCenter + (Math.random() - 0.5) * pRadius * 1.5;
+                    let y = pCenter + (Math.random() - 0.5) * pRadius * 1.5;
+                    let r = Math.random() * 20 + 5;
+                    if (Math.hypot(x - pCenter, y - pCenter) < pRadius - 2) {
+                        pCtx.beginPath(); pCtx.arc(x, y, r, 0, Math.PI * 2); pCtx.fill();
+                    }
+                }
+
+                // Awan
+                pCtx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+                for (let i = 0; i < 25; i++) {
+                    let x = pCenter + (Math.random() - 0.5) * pRadius * 1.6;
+                    let y = pCenter + (Math.random() - 0.5) * pRadius * 1.6;
+                    let r = Math.random() * 25 + 10;
+                    if (Math.hypot(x - pCenter, y - pCenter) < pRadius - 5) {
+                        pCtx.beginPath(); pCtx.arc(x, y, r, 0, Math.PI * 2); pCtx.fill();
+                        // Gumpalan awan
+                        pCtx.arc(x+10, y-5, r*0.8, 0, Math.PI * 2); pCtx.fill();
+                    }
+                }
+            }
+            
+            // Bayang-bayang 3D (Inner Shadow)
+            const shadowGrad = pCtx.createLinearGradient(pCenter - pRadius, pCenter - pRadius, pCenter + pRadius, pCenter + pRadius);
+            shadowGrad.addColorStop(0, 'rgba(255,255,255,0.15)');
+            shadowGrad.addColorStop(0.4, 'rgba(0,0,0,0)');
+            shadowGrad.addColorStop(1, 'rgba(0,0,0,0.85)');
+            pCtx.fillStyle = shadowGrad;
+            pCtx.beginPath();
+            pCtx.arc(pCenter, pCenter, pRadius, 0, Math.PI * 2);
+            pCtx.fill();
+            
+            // Kemaskan tepi supaya bulat sempurna
+            pCtx.globalCompositeOperation = 'destination-in';
+            pCtx.beginPath();
+            pCtx.arc(pCenter, pCenter, pRadius, 0, Math.PI * 2);
+            pCtx.fill();
+            
+            pCtx.globalCompositeOperation = 'source-over';
+            
+            // Bersihkan entiti yang tertinggal
+            particles = [];
+            projectiles = [];
+            blackHoles = [];
+        }
+
+        generatePlanet();
+
+        // Logik Butang Tukar Planet
+        const btnSwitchPlanet = document.getElementById('btn-switch-planet');
+        btnSwitchPlanet.addEventListener('click', () => {
+            if (currentPlanetType === 'earth') {
+                currentPlanetType = 'lava';
+                btnSwitchPlanet.innerText = '🌋 Switch Planet: Lava';
+            } else {
+                currentPlanetType = 'earth';
+                btnSwitchPlanet.innerText = '🌍 Switch Planet: Earth';
+            }
+            generatePlanet();
+        });
+
+        // Logik Butang UI Senjata
+        document.querySelectorAll('.tool-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const tool = btn.getAttribute('data-tool');
+                if (tool === 'reset') {
+                    generatePlanet();
+                    return;
+                }
+                
+                document.querySelectorAll('.tool-btn:not(.reset)').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                activeTool = tool;
+            });
+        });
+
+        // Pengendalian Input
+        function updatePointer(e) {
+            if (e.touches && e.touches.length > 0) {
+                pointerX = e.touches[0].clientX;
+                pointerY = e.touches[0].clientY;
+            } else {
+                pointerX = e.clientX;
+                pointerY = e.clientY;
+            }
+        }
+
+        canvas.addEventListener('mousedown', (e) => { isPointerDown = true; updatePointer(e); handleAction(); });
+        canvas.addEventListener('mousemove', (e) => { updatePointer(e); });
+        canvas.addEventListener('mouseup', () => { isPointerDown = false; });
+        
+        canvas.addEventListener('touchstart', (e) => { isPointerDown = true; updatePointer(e); handleAction(); });
+        canvas.addEventListener('touchmove', (e) => { updatePointer(e); });
+        canvas.addEventListener('touchend', () => { isPointerDown = false; });
+
+        // Pencetus Senjata
+        function handleAction() {
+            const angle = Math.atan2(pointerY - cy, pointerX - cx);
+            const startDist = Math.max(width, height);
+
+            if (activeTool === 'meteor') {
+                projectiles.push({
+                    type: 'meteor',
+                    x: pointerX - Math.cos(angle) * startDist,
+                    y: pointerY - Math.sin(angle) * startDist,
+                    targetX: pointerX,
+                    targetY: pointerY,
+                    speed: 15,
+                    radius: 8,
+                    color: '#ffaa00'
+                });
+            } else if (activeTool === 'missile') {
+                for (let i = 0; i < 3; i++) {
+                    setTimeout(() => {
+                        projectiles.push({
+                            type: 'missile',
+                            x: Math.random() < 0.5 ? 0 : width,
+                            y: Math.random() * height,
+                            targetX: pointerX + (Math.random() - 0.5) * 40,
+                            targetY: pointerY + (Math.random() - 0.5) * 40,
+                            speed: 8,
+                            radius: 3,
+                            color: '#ffffff'
+                        });
+                    }, i * 150);
+                }
+            } else if (activeTool === 'blackhole') {
+                blackHoles.push({
+                    x: pointerX,
+                    y: pointerY,
+                    life: 300,
+                    maxLife: 300,
+                    radius: 2
+                });
+            } else if (activeTool === 'nuke') {
+                // Nuklear bergerak lambat tetapi membunuh
+                projectiles.push({
+                    type: 'nuke',
+                    x: pointerX - Math.cos(angle) * startDist,
+                    y: pointerY - Math.sin(angle) * startDist,
+                    targetX: pointerX,
+                    targetY: pointerY,
+                    speed: 6,
+                    radius: 6,
+                    color: '#00ff44'
+                });
+            } else if (activeTool === 'moon') {
+                // Bulan gergasi menghempas planet
+                projectiles.push({
+                    type: 'moon',
+                    x: pointerX - Math.cos(angle) * (startDist + 200),
+                    y: pointerY - Math.sin(angle) * (startDist + 200),
+                    targetX: pointerX,
+                    targetY: pointerY,
+                    speed: 4,
+                    radius: 40,
+                    color: '#dddddd'
+                });
+            }
+        }
+
+        // Terapkan Kerosakan (Melubangkan planet & Kesan Hangus/Retak)
+        function damagePlanet(scX, scY, damageRadius) {
+            const px = scX - cx + pCenter;
+            const py = scY - cy + pCenter;
+
+            pCtx.globalCompositeOperation = 'source-over';
+            
+            // 1. Kesan Hangus (Scorched Earth)
+            pCtx.fillStyle = 'rgba(20, 10, 10, 0.8)';
+            pCtx.beginPath();
+            pCtx.arc(px, py, damageRadius * 1.5, 0, Math.PI * 2);
+            for(let i=0; i<6; i++) {
+                pCtx.arc(px + (Math.random()-0.5)*damageRadius*1.2, py + (Math.random()-0.5)*damageRadius*1.2, damageRadius * 0.9, 0, Math.PI * 2);
+            }
+            pCtx.fill();
+
+            // 2. Retakan (Cracks)
+            pCtx.strokeStyle = 'rgba(15, 5, 5, 0.9)';
+            pCtx.lineWidth = Math.max(1, damageRadius * 0.05);
+            const numCracks = Math.floor(Math.random() * 5) + 3;
+            for (let i = 0; i < numCracks; i++) {
+                let currX = px;
+                let currY = py;
+                let angle = Math.random() * Math.PI * 2;
+                let crackLength = damageRadius * (1.5 + Math.random() * 2);
+                let segments = 5;
+                
+                pCtx.beginPath();
+                pCtx.moveTo(currX, currY);
+                for (let j = 0; j < segments; j++) {
+                    currX += Math.cos(angle) * (crackLength / segments);
+                    currY += Math.sin(angle) * (crackLength / segments);
+                    angle += (Math.random() - 0.5) * 1.5; // Bengkok-bengkok
+                    pCtx.lineTo(currX, currY);
+                }
+                pCtx.stroke();
+            }
+
+            // 3. Gali Lubang Utama (Destination Out)
+            pCtx.globalCompositeOperation = 'destination-out';
+            
+            pCtx.beginPath();
+            pCtx.arc(px, py, damageRadius, 0, Math.PI * 2);
+            pCtx.fill();
+            
+            // Tepi kasar kawah
+            for(let i=0; i<8; i++) {
+                let rx = px + (Math.random()-0.5) * damageRadius * 1.6;
+                let ry = py + (Math.random()-0.5) * damageRadius * 1.6;
+                pCtx.beginPath();
+                pCtx.arc(rx, ry, damageRadius * (Math.random()*0.4 + 0.3), 0, Math.PI * 2);
+                pCtx.fill();
+            }
+            pCtx.globalCompositeOperation = 'source-over';
+
+            // 4. Hasilkan Partikel & Serpihan (Debris)
+            const particleCount = damageRadius * 1.5;
+            for (let i = 0; i < particleCount; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * (damageRadius * 0.1) + 2;
+                const isDebris = Math.random() > 0.85 && damageRadius > 20; // Hasilkan serpihan besar jika serangan kuat
+                
+                // Warna partikel bergantung pada jenis planet
+                let pColor = '#666'; // Lalai kelabu batu
+                if (currentPlanetType === 'earth') {
+                    const rnd = Math.random();
+                    if (rnd > 0.6) pColor = '#1e90ff'; // Air
+                    else if (rnd > 0.3) pColor = '#228b22'; // Darat hijau
+                    else pColor = '#8b4513'; // Tanah coklat
+                } else {
+                    const isMagma = Math.random() > 0.6;
+                    pColor = isMagma ? `hsl(${Math.random()*40}, 100%, 50%)` : '#444';
+                }
+
+                particles.push({
+                    x: scX,
+                    y: scY,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    life: isDebris ? 3.0 : 1.0, // Serpihan hidup lebih lama
+                    decay: isDebris ? (Math.random() * 0.005 + 0.002) : (Math.random() * 0.02 + 0.01),
+                    size: isDebris ? (Math.random() * 8 + 4) : (Math.random() * 4 + 1),
+                    color: pColor,
+                    isDebris: isDebris,
+                    rotation: Math.random() * Math.PI * 2,
+                    rotSpeed: (Math.random() - 0.5) * 0.2
+                });
+            }
+        }
+
+        // Semak pelanggaran dengan permukaan planet yang tinggal
+        function hitPlanet(x, y) {
+            const dist = Math.hypot(x - cx, y - cy);
+            if (dist < pRadius) {
+                const px = Math.floor(x - cx + pCenter);
+                const py = Math.floor(y - cy + pCenter);
+                if (px >= 0 && px < planetSize && py >= 0 && py < planetSize) {
+                    const pixel = pCtx.getImageData(px, py, 1, 1).data;
+                    return pixel[3] > 0; // Jika alpha > 0, kita langgar bahagian pepejal
+                }
+            }
+            return false;
+        }
+
+        // Loop Permainan Utama menggunakan Delta Time
+        function update(currentTime) {
+            requestAnimationFrame(update);
+            
+            // Kira Delta Time (Dinormalkan kepada kadar ~60 FPS: 16.66ms per frame)
+            if (!lastTime) lastTime = currentTime;
+            let dt = (currentTime - lastTime) / 16.666;
+            if (dt > 3) dt = 3; // Hadkan delta time untuk elak lompatan besar jika lag
+            lastTime = currentTime;
+            
+            // Senjata Berterusan (Laser)
+            if (isPointerDown && activeTool === 'laser') {
+                if (hitPlanet(pointerX, pointerY)) {
+                    damagePlanet(pointerX, pointerY, 8);
+                } else if (Math.hypot(pointerX - cx, pointerY - cy) < pRadius + 10) {
+                     damagePlanet(pointerX, pointerY, 8);
+                }
+                
+                if (Math.random() > 0.3) {
+                    particles.push({
+                        x: pointerX + (Math.random()-0.5)*15,
+                        y: pointerY + (Math.random()-0.5)*15,
+                        vx: (Math.random()-0.5)*5,
+                        vy: (Math.random()-0.5)*5,
+                        life: 1.0,
+                        decay: 0.05,
+                        size: Math.random() * 4,
+                        color: currentPlanetType === 'earth' ? '#ffaa00' : '#ffcccc',
+                        isDebris: false
+                    });
+                }
+            }
+
+            // Kemas kini Projektil dengan Delta Time
+            for (let i = projectiles.length - 1; i >= 0; i--) {
+                let p = projectiles[i];
+                const angle = Math.atan2(p.targetY - p.y, p.targetX - p.x);
+                p.x += Math.cos(angle) * p.speed * dt;
+                p.y += Math.sin(angle) * p.speed * dt;
+                
+                // Jejak Partikel
+                if (p.type !== 'moon' || Math.random() > 0.5) {
+                    particles.push({
+                        x: p.x + (Math.random()-0.5)*p.radius, 
+                        y: p.y + (Math.random()-0.5)*p.radius,
+                        vx: -Math.cos(angle) * 2 + (Math.random()-0.5),
+                        vy: -Math.sin(angle) * 2 + (Math.random()-0.5),
+                        life: 1.0, decay: p.type === 'nuke' ? 0.02 : 0.05, 
+                        size: p.type === 'nuke' ? 4 : 3, 
+                        color: p.color,
+                        isDebris: false
+                    });
+                }
+
+                if (hitPlanet(p.x, p.y) || Math.hypot(p.x - p.targetX, p.y - p.targetY) < (p.speed * dt)) {
+                    // Pengesanan Pelanggaran
+                    if (p.type === 'meteor') {
+                        damagePlanet(p.x, p.y, 45);
+                    } else if (p.type === 'missile') {
+                        damagePlanet(p.x, p.y, 15);
+                    } else if (p.type === 'nuke') {
+                        damagePlanet(p.x, p.y, 90);
+                        screenShake = 25; // Gegaran kamera kuat
+                        flashAlpha = 0.8; // Kilat skrin
+                    } else if (p.type === 'moon') {
+                        damagePlanet(p.x, p.y, 150); // Kesan kerosakan paling besar
+                        screenShake = 40; // Gempa bumi ekstrem
+                        flashAlpha = 0.5;
+                    }
+                    projectiles.splice(i, 1);
+                }
+            }
+
+            // Kemas kini Lubang Hitam (Black Holes)
+            for (let i = blackHoles.length - 1; i >= 0; i--) {
+                let bh = blackHoles[i];
+                bh.life -= dt;
+                if (bh.life <= 0) {
+                    blackHoles.splice(i, 1);
+                    continue;
+                }
+                
+                bh.radius = Math.min(30, bh.radius + 0.15 * dt);
+                damagePlanet(bh.x, bh.y, bh.radius * 0.6);
+                
+                // Sedut partikel berdekatan
+                particles.forEach(p => {
+                    const dist = Math.hypot(bh.x - p.x, bh.y - p.y);
+                    if (dist < 250) {
+                        const angle = Math.atan2(bh.y - p.y, bh.x - p.x);
+                        p.vx += Math.cos(angle) * (250 / dist) * 0.15 * dt;
+                        p.vy += Math.sin(angle) * (250 / dist) * 0.15 * dt;
+                    }
+                });
+            }
+
+            // Kemas kini Partikel & Serpihan
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.life -= p.decay * dt;
+                
+                if (p.isDebris) {
+                    p.rotation += p.rotSpeed * dt;
+                    // Serpihan kurang terjejas oleh geseran
+                    p.vx *= Math.pow(0.995, dt);
+                    p.vy *= Math.pow(0.995, dt);
+                } else {
+                    p.vx *= Math.pow(0.98, dt);
+                    p.vy *= Math.pow(0.98, dt);
+                }
+
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+
+            draw(dt);
+        }
+
+        // Proses Render
+        function draw(dt) {
+            ctx.save();
+
+            // Pemprosesan Kesan Gegaran Skrin
+            if (screenShake > 0) {
+                const dx = (Math.random() - 0.5) * screenShake;
+                const dy = (Math.random() - 0.5) * screenShake;
+                ctx.translate(dx, dy);
+                screenShake *= Math.pow(0.9, dt); // Kurangkan gegaran perlahan berdasarkan dt
+                if (screenShake < 0.5) screenShake = 0;
+            }
+
+            // Latar Belakang
+            ctx.fillStyle = '#050510';
+            ctx.fillRect(-50, -50, width+100, height+100);
+
+            // Lukis Bintang
+            ctx.fillStyle = '#ffffff';
+            stars.forEach(s => {
+                ctx.globalAlpha = s.alpha * (0.5 + Math.sin(Date.now() * 0.001 + s.x) * 0.5);
+                ctx.beginPath();
+                ctx.arc(cx + s.x, cy + s.y, s.size, 0, Math.PI*2);
+                ctx.fill();
+            });
+            ctx.globalAlpha = 1.0;
+
+            // Lukis Teras Planet (Core)
+            const corePulse = Math.sin(Date.now() * 0.005) * 5;
+            const coreGradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, pRadius - 10 + corePulse);
+            
+            if (currentPlanetType === 'earth') {
+                // Teras bumi: kuning ke oren bersinar
+                coreGradient.addColorStop(0, '#ffffff');
+                coreGradient.addColorStop(0.3, '#ffaa00');
+                coreGradient.addColorStop(0.8, '#ff3300');
+                coreGradient.addColorStop(1, '#330000');
+            } else {
+                // Teras lava: merah gelap
+                coreGradient.addColorStop(0, '#ffaa00');
+                coreGradient.addColorStop(0.5, '#ff0000');
+                coreGradient.addColorStop(1, '#440000');
+            }
+            
+            ctx.fillStyle = coreGradient;
+            ctx.beginPath();
+            ctx.arc(cx, cy, pRadius, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Lukis Permukaan Planet dari Canvas Tersembunyi
+            ctx.drawImage(pCanvas, cx - pCenter, cy - pCenter);
+
+            // Atmosfera Luar Bersinar
+            const atmoGrad = ctx.createRadialGradient(cx, cy, pRadius, cx, cy, pRadius + 20);
+            if (currentPlanetType === 'earth') {
+                atmoGrad.addColorStop(0, 'rgba(100, 200, 255, 0.4)');
+            } else {
+                atmoGrad.addColorStop(0, 'rgba(255, 100, 50, 0.3)');
+            }
+            atmoGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = atmoGrad;
+            ctx.beginPath();
+            ctx.arc(cx, cy, pRadius + 20, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Lukis Lubang Hitam
+            blackHoles.forEach(bh => {
+                ctx.fillStyle = '#000000';
+                ctx.shadowColor = '#cc00ff';
+                ctx.shadowBlur = 20 + Math.random() * 15;
+                ctx.beginPath();
+                ctx.arc(bh.x, bh.y, bh.radius, 0, Math.PI*2);
+                ctx.fill();
+                ctx.shadowBlur = 0; // Reset
+            });
+
+            // Lukis Pancaran Laser
+            if (isPointerDown && activeTool === 'laser') {
+                ctx.strokeStyle = '#ff3333';
+                ctx.lineWidth = 5 + Math.random() * 3;
+                ctx.shadowColor = '#ff0000';
+                ctx.shadowBlur = 15;
+                ctx.beginPath();
+                ctx.moveTo(cx, -100); 
+                ctx.lineTo(pointerX, pointerY);
+                ctx.stroke();
+                
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+            }
+
+            // Lukis Senjata Projektil
+            projectiles.forEach(p => {
+                if (p.type === 'meteor') {
+                    ctx.fillStyle = '#ffaa00';
+                    ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI*2); ctx.fill();
+                } else if (p.type === 'missile') {
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+                } else if (p.type === 'nuke') {
+                    ctx.fillStyle = '#00ff44';
+                    ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI*2); ctx.fill();
+                    ctx.fillStyle = '#ffffff';
+                    ctx.beginPath(); ctx.arc(p.x, p.y, p.radius/2, 0, Math.PI*2); ctx.fill();
+                } else if (p.type === 'moon') {
+                    ctx.fillStyle = '#aaaaaa';
+                    ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI*2); ctx.fill();
+                    // Kawah di bulan
+                    ctx.fillStyle = '#888888';
+                    ctx.beginPath(); ctx.arc(p.x - 10, p.y - 10, 8, 0, Math.PI*2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(p.x + 15, p.y + 5, 5, 0, Math.PI*2); ctx.fill();
+                }
+            });
+
+            // Lukis Partikel Letupan & Serpihan
+            particles.forEach(p => {
+                ctx.fillStyle = p.color;
+                ctx.globalAlpha = p.life > 1 ? 1 : p.life; // Serpihan bermula dengan life > 1
+                
+                if (p.isDebris) {
+                    // Lukis serpihan batu bersegi-segi
+                    ctx.save();
+                    ctx.translate(p.x, p.y);
+                    ctx.rotate(p.rotation);
+                    ctx.beginPath();
+                    ctx.moveTo(-p.size, -p.size/2);
+                    ctx.lineTo(p.size/2, -p.size);
+                    ctx.lineTo(p.size, p.size/2);
+                    ctx.lineTo(-p.size/2, p.size);
+                    ctx.closePath();
+                    ctx.fill();
+                    
+                    // Bayang pada serpihan
+                    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+                    ctx.beginPath();
+                    ctx.moveTo(-p.size, -p.size/2);
+                    ctx.lineTo(0, 0);
+                    ctx.lineTo(-p.size/2, p.size);
+                    ctx.closePath();
+                    ctx.fill();
+                    
+                    ctx.restore();
+                } else {
+                    // Partikel biasa
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.size, 0, Math.PI*2);
+                    ctx.fill();
+                }
+            });
+            ctx.globalAlpha = 1.0;
+
+            ctx.restore(); // Tamat putaran/gegaran skrin
+
+            // Lukis Tindanan Kilat Letupan (Flash overlay)
+            if (flashAlpha > 0) {
+                ctx.fillStyle = `rgba(255, 255, 255, ${flashAlpha})`;
+                ctx.fillRect(0, 0, width, height);
+                flashAlpha -= 0.03 * dt; // Pudar perlahan berdasarkan dt
+                if (flashAlpha < 0) flashAlpha = 0;
+            }
+        }
+
+        // Mulakan Permainan
+        requestAnimationFrame((time) => {
+            lastTime = time;
+            update(time);
+        });
+
+    </script>
+</body>
+</html>
+
+
